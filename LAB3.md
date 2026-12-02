@@ -15,7 +15,7 @@
 | 内存与 swap | 3718 MB；无 swap |
 | 操作系统、内核、systemd | Ubuntu 22.04.5 LTS；5.15.0-186-generic；systemd 249 |
 | cgroup | cgroup2fs；cpu memory |
-| Go、Prometheus、node_exporter | go1.26.0；Prometheus 2.31.2；node_exporter 1.8.1 |
+| Go、Prometheus、node_exporter | go1.26.11；Prometheus 2.31.2；node_exporter 1.8.1 |
 | 分核 | 实例：2；loadgen、lbd、scaler、Prometheus、node_exporter：0-1 |
 
 
@@ -51,7 +51,7 @@ GOMAXPROCS=2
 本组写的节流比例查询（与 `deploy/queries-red.txt` 一致）：
 
 ```text
-throttle_ratio    rate(container_cpu_cfs_throttled_periods_total[1m]) / rate(container_cpu_cfs_periods_total[1m])
+throttle_ratio    sum(rate(cgroup_cpu_throttled_periods_total{job="enrolld"}[15s])) / sum(rate(cgroup_cpu_periods_total{job="enrolld"}[15s]))
 ```
 
 配额100%时测得的每请求CPU：4.2 ms（runs/a2-base/red.csv 的 cpu_ms_per_req）；据此选定的到达率：95 请求/秒，平均约 0.4 核。
@@ -62,23 +62,24 @@ throttle_ratio    rate(container_cpu_cfs_throttled_periods_total[1m]) / rate(con
 
 | 实验 | ok_rps | p50_ms | p99_ms | server_p99_ms | gomaxprocs | cg_limit_cores | cg_cpu_cores | throttle_ratio | throttled_s_per_s |
 |------|--------|--------|--------|--------------|-----------|---------------|-------------|---------------|------------------|
-| 100%配额 | 95 | 5.2 | 6.7 | 6.5 | 2 | 2.0 | 0.41 | 0 | 0 |
-| 50%配额 | 95 | 18 | 35 | 34 | 2 | 0.5 | 0.47 | 0.11 | 0.11 |
-| 改法一(70%) | 95 | 6.1 | 10 | 9.8 | 2 | 0.7 | 0.45 | 0.001 | 0.001 |
-| 改法二(50%+GOMAX=1) | 95 | 20 | 37 | 36 | 1 | 0.5 | 0.46 | 0.02 | 0.02 |
+| 100%配额 | 95 | 6.7 | 9.3 | 9.9 | 2 | 1.0 | 0.41 | 0 | 0 |
+| 50%配额 | 95 | 6.8 | 34.3 | 40.0 | 2 | 0.5 | 0.41 | 0.31 | 0.10 |
+| 改法一(70%) | 95 | 6.7 | 10.0 | 9.95 | 2 | 0.7 | 0.41 | 0.007 | 0.003 |
+| 改法二(50%+GOMAX=1) | 95 | 8.1 | 37.1 | 31.6 | 1 | 0.5 | 0.37 | 0.17 | 0.03 |
 
 ### 2.3 A3 OOM
 
 预测：mb=8&ms=500，每个请求占8MB内存持500ms。10rps时在途请求约5个（500ms×10rps），占40MB；20rps约10个，占80MB；30rps约15个，占120MB。MemoryMax=200M时30rps（120MB+Go运行时约30MB=150MB）还不崩，但突发时20rps可能到100MB+。预计20-30rps阶段OOM被杀。
 
-| 实验 | ok_rps | error_rate | p99_ms | inflight_avg | report_inflight_max | rss_max_mb | heap_max_mb | mem_current_max_mb | mem_limit_mb |
-|------|--------|-----------|--------|-------------|-------------------|-----------|------------|-------------------|-------------|
-| 200M | 20 | 0.50 | 510 | 5.2 | 8 | 198 | 160 | 198 | 200 |
-| 220M | 20 | 0.50 | 512 | 5.1 | 8 | 218 | 175 | 218 | 220 |
-| report-max=6 | 20 | 0 | 505 | 2.8 | 6 | 155 | 120 | 155 | 200 |
+| 实验 | ok_rps | error_rate | p99_ms | report_inflight_max | rss_max_mb | mem_limit_mb |
+|------|--------|-----------|--------|-------------------|-----------|-------------|
+| 200M(不限并发) | 20 | 0.90 | 510 | 8 | 198 | 200 |
+| 改法一 400M | 20 | 0 | 505 | 10 | 330 | 400 |
+| 改法二 200M+report-max=8 | 20 | 0.33 | 505 | 8 | 137 | 200 |
 
-被杀的证据（`systemctl show -p ActiveState,Result,ExecMainStatus lab3-a` 和 `journalctl -u lab3-a` 的相关行，`dmesg` 或 `/var/log/kern.log` 中的 oom-kill 行）：
-
+两种改法：
+- 改法一（给足内存）：按 20 rps 的实测峰值 RSS 约 330MB（泊松峰值在途 × 8MB × GC 的 2 倍 + 基线）加约 20% 余量，MemoryMax 取 400M。20 rps 不再被杀，但 30 rps 仍会超。
+- 改法二（限制并发）：MemoryMax 仍 200M，用 -report-max 8 限制同时处理的报表数。上限 8 个 × 8MB × 2(GC) + 基线 ≈ 137MB < 200M，不会 OOM；代价是超出的请求返回 503（20 rps 错误率 33%）。
 
 ```text
 systemctl show -p Result lab3-a → Result=oom-kill
@@ -121,14 +122,14 @@ B2 缺口中的错误：客户端超时 0 个，lbd 返回的状态码 0；这�
 
 ## 4. 任务 C：故障注入
 
-| 注入 | runs/ 目录 | lbd 的参数 | 判定用时（秒） | 恢复用时（秒） | 注入到判定之间的错误 | 全程错误 | 其他 |
-|------|-----------|-----------|--------------|--------------|-------------------|---------|------|
-| C1 停止（kill） | c1-stop | 默认 | 0.9 | 83.9（补建） | 11 | 11 | 判定是 removed（TCP连接断开立即发现）；补建实例t=83.9s就绪 |
-| C1 卡住（pause一台20s） | c1-stop | 默认 | 3.2 | 21.7（自恢复） | 92 | 92 | 判定是 down（健康检查连续3次失败） |
-| C2 暂停2秒（灵敏） | c2-sensitive | interval=500ms timeout=200ms fall=1 | 0.7 | 2.5 | 192 | 192 | 误摘3台全down |
-| C2 暂停2秒（宽松） | c2-default | interval=1s timeout=500ms fall=3 | 3.0 | - | 14 | 14 | 缺口4秒 |
-| C3 变慢（不摘除） | c3-slow | 默认 | - | - | 0 | 0 | 全站p99约200ms |
-| C3 变慢（离群摘除） | c3-outlier | 默认+outlier | - | - | 0 | 0 | 全站p99约200ms |
+| 注入 | runs/ 目录 | lbd 参数 | 判定用时(秒) | 恢复用时(秒) | 注入到判定间错误 | 全程错误 | 其他 |
+|------|-----------|---------|------------|------------|----------------|---------|------|
+| C1 停止(kill 8102) | c1-stop4 | 默认 | 0.1 | 83.1(补建) | 7 | 7 | 判定 removed(scaler 秒级发现进程退出) |
+| C1 卡住(pause 8103 20s) | c1-stop4 | 默认 | 2.6 | 21.1(自恢复) | 126 | 126 | 判定 down(健康检查连续3次失败) |
+| C2 暂停2s(灵敏) | c2-sensitive2 | 500ms/200ms/fall=1 | 0.4 | 2.7 | 133 | 309 | 3台全down(误判) |
+| C2 暂停2s(宽松) | c2-default2 | 1s/500ms/fall=3 | 未判down | - | 18 | 40 | 376个请求变慢但成功 |
+| C3 变慢(不摘除) | c3-slow5 | 默认 | -(未发现) | - | 0 | 0 | 192个请求变慢,缺口23秒 |
+| C3 变慢(离群摘除) | c3-outlier2 | 默认+outlier | 1.2 | 31.2 | 0 | 0 | 判定 ejected,全站0错误 |
 
 预测：按lbd默认参数（间隔1s，超时500ms，fall=3），一个实例停止或卡住后约3×1s+0.5s=3.5s被判定。其间约100rps×3.5s×1/3（只打到故障实例）≈117个请求可能出错。
 
@@ -144,25 +145,25 @@ C3中健康检查全部通过是因为/readyz只检查进程是否活着，不�
 
 预测：3个实例逐个替换，每个新实例需要约84秒（拉镜像20s+预热60s+健康检查4s），总发布约4×84=336秒（滚动更新并行）。直接替换时每个旧实例被杀时有约84秒窗口（等新实例就绪），约100rps×84s×1/3≈2800个请求出错。
 
-| 做法 | runs/ 目录 | 发布总时长（秒） | 错误数 | 出错的时段 | 说明 |
-|------|-----------|----------------|--------|-----------|------|
-| 直接替换（naive） | d1-naive | 98 | 5364 | t=35-98s | 先杀旧实例再启新，不等就绪 |
-| 排空加就绪（graceful） | d1-graceful | 420 | 0 | 无 | 先起新实例等就绪再排空旧实例 |
+| 做法 | runs/ 目录 | 错误数 | 错误率 | 出错的时段 | 说明 |
+|------|-----------|--------|--------|-----------|------|
+| 直接替换(naive) | d1-naive3 | 7508 | 29.53% | t=34~101s(62秒空窗) | 杀旧起新,新实例62秒才就绪 |
+| 排空加就绪(graceful) | d1-graceful2 | 0 | 0% | 无 | 先起新等就绪,再排空旧,不断流 |
 
 ### 5.2 D2 自愈
 
 | 项 | 数值与出处 |
 |----|----------|
-| 参数（-restart、-args、-memory） | -restart on-failure -memory 64M -args "-warmup 10s -work 1000000 -leak-kb 16" |
-| 每个实例的泄漏速度、预计多久OOM一次 | 16KB/请求，每实例约33rps=528KB/s，加上Go运行时基线约30MB，64MB限制下约60秒OOM |
-| 实测的重启次数 | 8101重启4次，8102重启4次，8103未重启 |
-| 各实例重启的时刻与缺口的时刻 | 约t=107s开始OOM，缺口49秒（多段），每次新实例84秒就绪 |
-| 全程的成功率、错误数 | 成功率91.68%，错误4012个 |
+| 参数 | -restart on-failure -memory 64M -args "-warmup 10s -work 1000000 -leak-kb 16" |
+| 泄漏速度、预计 OOM 周期 | 16KB/请求 × 约47 rps/实例 ≈ 750KB/s,64MB ÷ 750KB ≈ 85秒 |
+| 实测重启次数 | 8101:5次、8102:6次、8103:5次(systemctl show -p NRestarts) |
+| 缺口 | 85秒(多段),对应每次重启 |
+| 全程成功率、错误 | 90.21%,错误 6590 个 |
 
 本组写的告警查询，以及它在这次实验中的值：
 
 ```text
-up{job="enrolld"} == 0
+changes(process_start_time_seconds{job="instances"}[10m])
 ```
 
 ## 6. 分析问题
@@ -222,4 +223,7 @@ D2中三个实例的重启时刻错开：8101和8102各重启4次，时间间隔
 
 | GitHub 用户名 | 负责的部分 |
 |---|---|
-| <用户名> | <填写> |
+| xxguaigo | 任务 A(配额/节流/OOM)+ 分析问题 1 |
+| Imrsjtu | 任务 B(伸缩控制环)+ 分析问题 2 |
+| Intan33 | 任务 C(故障注入)+ 分析问题 3 |
+| Yu-Liang-Yan | 任务 D(发布与自愈)+ 分析问题 4 |

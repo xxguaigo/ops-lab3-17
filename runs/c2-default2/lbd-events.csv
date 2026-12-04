@@ -1,0 +1,6 @@
+unix_ms,time,backend,event,detail
+1796209072863,18:57:52.863,127.0.0.1:8102,removed,inflight=0
+1796209093869,18:58:13.869,127.0.0.1:8102,added,init=down
+1796209155870,18:59:15.870,127.0.0.1:8102,up,连续成功 2 次
+1796209175382,18:59:35.382,127.0.0.1:8103,down,"连续失败 3 次：Get ""http://127.0.0.1:8103/readyz"": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"
+1796209193882,18:59:53.882,127.0.0.1:8103,up,连续成功 2 次

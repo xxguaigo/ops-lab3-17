@@ -1,0 +1,83 @@
+名字: b1-fixed1
+开始: 2026-12-02T18:20:24+08:00
+主机: Linux 5.15.0-186-generic x86_64
+CPU: 4 个逻辑核；General Purpose Processor
+内存: 3718 MiB，available 2446 MiB
+systemd: systemd 249 (249.11-0ubuntu3.21)
+loadgen: 绑定的核 0-1；缺口阈值 0.2s
+仓库提交: bb6d906，未提交的改动 2 处
+压测命令: bin/loadgen '-url' 'http://127.0.0.1:8080/api/courses/1' '-plan' '28@120s,28~280@30s,280@300s,280~28@60s,28@120s'
+lbd /config:
+{
+  "addr": "127.0.0.1:8080",
+  "admin": "127.0.0.1:8090",
+  "policy": "rr",
+  "check_path": "/readyz",
+  "check_interval": "1s",
+  "check_timeout": "500ms",
+  "fall": 3,
+  "rise": 2,
+  "timeout": "2s",
+  "outlier": false,
+  "outlier_window": "10s",
+  "outlier_factor": 3,
+  "outlier_min_ms": 50,
+  "outlier_min_requests": 50,
+  "outlier_error_rate": 0.2,
+  "outlier_max_frac": 0.34,
+  "outlier_eject": "30s",
+  "events": "data/lbd-events.csv",
+  "started": "2026-12-02T18:08:04+08:00"
+}
+lbd /backends:
+[
+  {
+    "addr": "127.0.0.1:8101",
+    "up": false,
+    "draining": false,
+    "ejected": false,
+    "eligible": false,
+    "inflight": 0,
+    "served": 5992
+  }
+]
+scaler /config:
+{
+  "mode": "fixed",
+  "replicas": 1,
+  "min": 2,
+  "max": 4,
+  "target": 0.7,
+  "tolerance": 0.1,
+  "signal": "",
+  "sync": "15s",
+  "down_window": "5m0s",
+  "schedule": "",
+  "pull": "20s",
+  "quota_percent": 25,
+  "quota_period": "",
+  "memory": "128M",
+  "cpus": "2",
+  "restart": "",
+  "bin": "/root/lab3/bin/enrolld",
+  "args": "-warmup 60s -work 1000000",
+  "env": "",
+  "version": "v1",
+  "base_port": 8101,
+  "data": "/root/lab3/data",
+  "lb": "http://127.0.0.1:8090",
+  "prom": "http://127.0.0.1:9090",
+  "admin": "127.0.0.1:8091",
+  "started": "2026-12-02T18:08:20+08:00"
+}
+scaler /instances:
+[
+  {
+    "addr": "127.0.0.1:8101",
+    "version": "v1",
+    "state": "starting",
+    "created": "18:08:20",
+    "restarts": 0
+  }
+]
+结束: 2026-12-02T18:30:56+08:00

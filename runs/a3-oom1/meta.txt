@@ -1,0 +1,35 @@
+名字: a3-oom1
+开始: 2026-12-02T17:51:02+08:00
+主机: Linux 5.15.0-186-generic x86_64
+CPU: 4 个逻辑核；General Purpose Processor
+内存: 3718 MiB，available 2471 MiB
+数据目录: data → /dev/vda1（ext4），统计的磁盘: vda
+enrolld: pid 3431138，绑定的核 0-3
+loadgen: 绑定的核 0
+接口: /api/report；SLO 阈值 0.05s
+promsteps 变量: route=/api/report slo=0.05 cpus=0|1|2|3 disk=vda
+仓库提交: bb6d906，未提交的改动 2 处
+压测命令: bin/loadgen '-url' 'http://127.0.0.1:8081/api/report?mb=8&ms=500' '-rates' '10,20,30' '-step' '20s'
+enrolld /config:
+{
+  "addr": "127.0.0.1:8081",
+  "version": "v1",
+  "work": 200000,
+  "pool": 32,
+  "db_ms": 2,
+  "pool_timeout": "1s",
+  "sync": "each",
+  "sync_interval": "1s",
+  "data": "/root/lab3/data/a",
+  "warmup": "0s",
+  "drain_delay": "2s",
+  "report_max": 0,
+  "leak_kb": 0,
+  "cgroup": "/sys/fs/cgroup/system.slice/lab3-a.service",
+  "go_version": "go1.26.11",
+  "gomaxprocs": 4,
+  "gogc": "",
+  "gomemlimit": "",
+  "pid": 3431138,
+  "started": "2026-12-02T17:51:00+08:00"
+}
